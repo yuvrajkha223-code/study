@@ -1,0 +1,214 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Serverless Resume REST API using Amazon API Gateway (API Key + Usage Plan throttling),
+  AWS Lambda (Python 3.11), and Amazon DynamoDB (single-table pk/sk design) with JSON fallback.
+
+Parameters:
+  StageName:
+    Type: String
+    Default: prod
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: API Gateway deployment stage name.
+
+  DataSource:
+    Type: String
+    Default: dynamodb
+    AllowedValues:
+      - dynamodb
+      - json
+    Description: Primary data source for Lambda handlers ('dynamodb' or 'json').
+
+  CreateDynamoDBTable:
+    Type: String
+    Default: "true"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Set to 'false' if ResumeDataTable was already created manually via AWS CLI.
+
+  ExistingTableName:
+    Type: String
+    Default: ResumeDataTable
+    Description: DynamoDB table name when CreateDynamoDBTable is 'false'.
+
+Conditions:
+  ShouldCreateTable: !Equals [!Ref CreateDynamoDBTable, "true"]
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 10
+    MemorySize: 256
+    CodeUri: .
+    Environment:
+      Variables:
+        PYTHONPATH: /var/task/src
+        DATA_SOURCE: !Ref DataSource
+        RESUME_TABLE_NAME: !If [ShouldCreateTable, !Ref ResumeDataTable, !Ref ExistingTableName]
+        RESUME_JSON_PATH: /var/task/data/resume.json
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # 1. Amazon DynamoDB Table (Partition Key: pk, Sort Key: sk)
+  # ---------------------------------------------------------------------------
+  ResumeDataTable:
+    Type: AWS::DynamoDB::Table
+    Condition: ShouldCreateTable
+    Properties:
+      TableName: !Sub "ResumeDataTable-${StageName}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: ServerlessResumeAPI
+        - Key: Stage
+          Value: !Ref StageName
+
+  # ---------------------------------------------------------------------------
+  # 2. Amazon API Gateway with API Key Authentication & Usage Plan Throttling
+  # ---------------------------------------------------------------------------
+  ResumeApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub "serverless-resume-api-${StageName}"
+      StageName: !Ref StageName
+      EndpointConfiguration:
+        Type: REGIONAL
+      Cors:
+        AllowMethods: "'GET,OPTIONS'"
+        AllowHeaders: "'Content-Type,x-api-key'"
+        AllowOrigin: "'*'"
+      Auth:
+        ApiKeyRequired: true
+        UsagePlan:
+          CreateUsagePlan: PER_API
+          UsagePlanName: !Sub "resume-api-usage-plan-${StageName}"
+          Description: Rate-limited usage plan requiring x-api-key authentication
+          Quota:
+            Limit: 1000
+            Period: DAY
+          Throttle:
+            RateLimit: 10
+            BurstLimit: 20
+
+  # ---------------------------------------------------------------------------
+  # 3. AWS Lambda Functions (One per REST Endpoint)
+  # ---------------------------------------------------------------------------
+  GetFullResumeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "resume-get-full-${StageName}"
+      Handler: src/resume_api/handlers.get_full_resume_handler
+      Description: Retrieve the complete resume payload
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !If [ShouldCreateTable, !Ref ResumeDataTable, !Ref ExistingTableName]
+      Events:
+        GetFullResumeApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResumeApi
+            Path: /resume
+            Method: GET
+
+  GetPersonalFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "resume-get-personal-${StageName}"
+      Handler: src/resume_api/handlers.get_personal_handler
+      Description: Retrieve personal contact information and summary
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !If [ShouldCreateTable, !Ref ResumeDataTable, !Ref ExistingTableName]
+      Events:
+        GetPersonalApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResumeApi
+            Path: /resume/personal
+            Method: GET
+
+  GetExperienceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "resume-get-experience-${StageName}"
+      Handler: src/resume_api/handlers.get_experience_handler
+      Description: Retrieve chronological work experience
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !If [ShouldCreateTable, !Ref ResumeDataTable, !Ref ExistingTableName]
+      Events:
+        GetExperienceApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResumeApi
+            Path: /resume/experience
+            Method: GET
+
+  GetEducationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "resume-get-education-${StageName}"
+      Handler: src/resume_api/handlers.get_education_handler
+      Description: Retrieve academic degrees and coursework
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !If [ShouldCreateTable, !Ref ResumeDataTable, !Ref ExistingTableName]
+      Events:
+        GetEducationApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResumeApi
+            Path: /resume/education
+            Method: GET
+
+  GetSkillsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "resume-get-skills-${StageName}"
+      Handler: src/resume_api/handlers.get_skills_handler
+      Description: Retrieve categorized technical skills and certifications
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !If [ShouldCreateTable, !Ref ResumeDataTable, !Ref ExistingTableName]
+      Events:
+        GetSkillsApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResumeApi
+            Path: /resume/skills
+            Method: GET
+
+Outputs:
+  ApiBaseUrl:
+    Description: Base URL for the Serverless Resume API stage
+    Value: !Sub "https://${ResumeApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
+
+  DynamoDBTableName:
+    Description: DynamoDB table storing resume sections
+    Value: !If [ShouldCreateTable, !Ref ResumeDataTable, !Ref ExistingTableName]
+
+  ResumeApiKeyId:
+    Description: API Gateway API Key ID (retrieve secret value via aws apigateway get-api-key --include-value)
+    Value: !Ref ResumeApiApiKey
+
+  ResumeUsagePlanId:
+    Description: API Gateway Usage Plan ID enforcing 10 req/s rate limit and 1000 req/day quota
+    Value: !Ref ResumeApiUsagePlan

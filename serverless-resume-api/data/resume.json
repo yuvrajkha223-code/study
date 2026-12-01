@@ -1,0 +1,84 @@
+{
+  "resume_id": "default",
+  "personal": {
+    "full_name": "Alex Rivera",
+    "headline": "Senior Cloud & AI Infrastructure Engineer",
+    "location": "Austin, TX",
+    "email": "alex.rivera@example.com",
+    "github": "https://github.com/alexrivera-cloud",
+    "linkedin": "https://linkedin.com/in/alexrivera-cloud",
+    "summary": "Cloud and AI engineer specializing in serverless AWS architectures, event-driven security automation, Infrastructure as Code, and production ML deployment."
+  },
+  "experience": [
+    {
+      "id": "01",
+      "company": "Nimbus Cloud Systems",
+      "role": "Senior Cloud Engineer",
+      "location": "Austin, TX",
+      "start_date": "2023-05",
+      "end_date": "Present",
+      "highlights": [
+        "Architected multi-region serverless REST APIs using AWS Lambda, API Gateway, and DynamoDB handling 12M+ monthly requests with p99 latency under 45ms.",
+        "Automated security compliance and S3/IAM incident remediation using EventBridge, CloudTrail, and Step Functions, cutting mean time to containment from 40 minutes to under 15 seconds.",
+        "Standardized AWS SAM and CloudFormation CI/CD pipelines across 18 microservices."
+      ]
+    },
+    {
+      "id": "02",
+      "company": "Meridian Data Labs",
+      "role": "Cloud & ML Platform Engineer",
+      "location": "Denver, CO",
+      "start_date": "2020-08",
+      "end_date": "2023-04",
+      "highlights": [
+        "Built containerized FastAPI inference endpoints and batch feature pipelines backed by Amazon S3 and DynamoDB.",
+        "Implemented API key authentication, WAF rate-limiting, and usage plans across partner-facing endpoints.",
+        "Reduced AWS compute spend by 34% by migrating idle EC2 microservices to Lambda and Graviton."
+      ]
+    }
+  ],
+  "education": [
+    {
+      "id": "01",
+      "institution": "University of Texas at Austin",
+      "degree": "B.S. in Computer Science",
+      "graduation_year": 2020,
+      "honors": "Magna Cum Laude",
+      "coursework": [
+        "Distributed Systems",
+        "Cloud Computing",
+        "Network Security",
+        "Machine Learning"
+      ]
+    }
+  ],
+  "skills": {
+    "cloud_and_iac": [
+      "AWS Lambda",
+      "Amazon API Gateway",
+      "Amazon DynamoDB",
+      "AWS CloudFormation",
+      "AWS SAM",
+      "Amazon EventBridge",
+      "AWS IAM",
+      "Amazon S3"
+    ],
+    "languages": [
+      "Python",
+      "TypeScript",
+      "Bash",
+      "SQL"
+    ],
+    "frameworks_and_tools": [
+      "FastAPI",
+      "Scikit-learn",
+      "Docker",
+      "GitHub Actions",
+      "Pytest"
+    ],
+    "certifications": [
+      "AWS Certified Solutions Architect - Associate",
+      "AWS Certified Security - Specialty"
+    ]
+  }
+}
