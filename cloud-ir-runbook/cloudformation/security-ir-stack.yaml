@@ -1,0 +1,506 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Cloud Security Incident Response Monitoring & Automated Remediation Stack.
+  Provisions a monitored lab S3 bucket, an application Security Group, CloudTrail,
+  SNS alerting, a suspicious API alerting Lambda, and two automated remediation
+  Lambdas for public S3 exposure and overly permissive Security Group rules.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: lab
+    AllowedValues:
+      - lab
+      - dev
+      - staging
+    Description: Target deployment environment tag.
+
+  AlertEmail:
+    Type: String
+    Default: security-ops@example-corp.com
+    Description: Email address subscribed to the SNS security alert topic.
+
+  AllowedPublicPorts:
+    Type: String
+    Default: "80,443"
+    Description: Comma-separated TCP ports permitted to remain open to 0.0.0.0/0 if intentionally web-facing.
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # 1. SNS Alerting Topic & Subscription
+  # ---------------------------------------------------------------------------
+  SecurityAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "security-ir-alerts-${EnvironmentName}"
+      DisplayName: Cloud Security IR Alerts
+      KmsMasterKeyId: alias/aws/sns
+
+  SecurityAlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref SecurityAlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # ---------------------------------------------------------------------------
+  # 2. Vulnerable / Monitored Lab Resources & Audit Logging
+  # ---------------------------------------------------------------------------
+  CloudTrailLogsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "ir-cloudtrail-logs-${AWS::AccountId}-${AWS::Region}-${EnvironmentName}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+
+  CloudTrailLogsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref CloudTrailLogsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AWSCloudTrailAclCheck
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt CloudTrailLogsBucket.Arn
+          - Sid: AWSCloudTrailWrite
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${CloudTrailLogsBucket.Arn}/AWSLogs/${AWS::AccountId}/*"
+            Condition:
+              StringEquals:
+                s3:x-amz-acl: bucket-owner-full-control
+
+  SecurityAuditTrail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: CloudTrailLogsBucketPolicy
+    Properties:
+      TrailName: !Sub "security-ir-trail-${EnvironmentName}"
+      S3BucketName: !Ref CloudTrailLogsBucket
+      IsLogging: true
+      IncludeGlobalServiceEvents: true
+      IsMultiRegionTrail: true
+      EnableLogFileValidation: true
+
+  # Intentionally omits PublicAccessBlockConfiguration so lab tests can verify detection/remediation
+  MonitoredDataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "ir-monitored-data-${AWS::AccountId}-${AWS::Region}-${EnvironmentName}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      Tags:
+        - Key: Environment
+          Value: !Ref EnvironmentName
+        - Key: DataClassification
+          Value: Confidential
+        - Key: AutoRemediate
+          Value: "true"
+
+  LabVPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.50.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub "security-ir-vpc-${EnvironmentName}"
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "ir-monitored-app-sg-${EnvironmentName}"
+      GroupDescription: Monitored application security group for IR automation lab
+      VpcId: !Ref LabVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 10.50.0.0/16
+          Description: Internal VPC HTTPS traffic
+      Tags:
+        - Key: Environment
+          Value: !Ref EnvironmentName
+        - Key: AutoRemediate
+          Value: "true"
+
+  # ---------------------------------------------------------------------------
+  # 3. Least-Privilege IAM Roles for Alerting & Remediation Lambdas
+  # ---------------------------------------------------------------------------
+  AlertLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "ir-alert-lambda-role-${EnvironmentName}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: PublishSecurityAlerts
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref SecurityAlertsTopic
+
+  S3RemediationLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "ir-s3-remediate-role-${EnvironmentName}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: RemediateS3PublicAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:PutBucketPublicAccessBlock
+                  - s3:GetBucketAcl
+                  - s3:PutBucketAcl
+                  - s3:GetBucketPolicy
+                  - s3:GetBucketPolicyStatus
+                  - s3:PutBucketPolicy
+                  - s3:DeleteBucketPolicy
+                  - s3:GetBucketTagging
+                Resource: "arn:aws:s3:::*"
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref SecurityAlertsTopic
+
+  SGRemediationLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "ir-sg-remediate-role-${EnvironmentName}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: RemediatePermissiveSecurityGroups
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ec2:DescribeSecurityGroups
+                  - ec2:RevokeSecurityGroupIngress
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref SecurityAlertsTopic
+
+  # ---------------------------------------------------------------------------
+  # 4. Alerting Lambda & EventBridge Rule for Suspicious API Calls
+  # ---------------------------------------------------------------------------
+  SuspiciousApiAlertLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "ir-alert-suspicious-api-${EnvironmentName}"
+      Runtime: python3.11
+      Handler: index.lambda_handler
+      Role: !GetAtt AlertLambdaRole.Arn
+      Timeout: 30
+      Environment:
+        Variables:
+          SNS_TOPIC_ARN: !Ref SecurityAlertsTopic
+      Code:
+        ZipFile: |
+          import json
+          import os
+          import boto3
+
+          SEVERITY_MAP = {
+              "StopLogging": "CRITICAL",
+              "DeleteTrail": "CRITICAL",
+              "DeleteBucketPublicAccessBlock": "CRITICAL",
+              "PutBucketPolicy": "HIGH",
+              "PutBucketAcl": "HIGH",
+              "AuthorizeSecurityGroupIngress": "HIGH",
+              "CreateAccessKey": "MEDIUM",
+          }
+
+          def lambda_handler(event, context):
+              detail = event.get("detail", {})
+              event_name = detail.get("eventName", "UnknownEvent")
+              severity = SEVERITY_MAP.get(event_name, "MEDIUM")
+              actor = detail.get("userIdentity", {}).get("arn", "Unknown")
+              src_ip = detail.get("sourceIPAddress", "Unknown")
+              message = {
+                  "severity": severity,
+                  "event_name": event_name,
+                  "event_source": detail.get("eventSource", "Unknown"),
+                  "actor_arn": actor,
+                  "source_ip": src_ip,
+                  "region": detail.get("awsRegion", "Unknown"),
+                  "request_parameters": detail.get("requestParameters", {}),
+              }
+              sns = boto3.client("sns")
+              sns.publish(
+                  TopicArn=os.environ["SNS_TOPIC_ARN"],
+                  Subject=f"[{severity}] Suspicious AWS API Call: {event_name}",
+                  Message=json.dumps(message, indent=2),
+              )
+              return {"status": "alert_sent", "severity": severity, "event_name": event_name}
+
+  SuspiciousApiEventRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "ir-suspicious-api-rule-${EnvironmentName}"
+      Description: Trigger alerting Lambda on high-risk CloudTrail management events
+      State: ENABLED
+      EventPattern:
+        source:
+          - aws.s3
+          - aws.ec2
+          - aws.cloudtrail
+          - aws.iam
+        detail-type:
+          - AWS API Call via CloudTrail
+        detail:
+          eventName:
+            - PutBucketPolicy
+            - PutBucketAcl
+            - PutBucketPublicAccessBlock
+            - DeleteBucketPublicAccessBlock
+            - AuthorizeSecurityGroupIngress
+            - StopLogging
+            - DeleteTrail
+            - CreateAccessKey
+      Targets:
+        - Arn: !GetAtt SuspiciousApiAlertLambda.Arn
+          Id: SuspiciousApiAlertTarget
+
+  SuspiciousApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref SuspiciousApiAlertLambda
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt SuspiciousApiEventRule.Arn
+
+  # ---------------------------------------------------------------------------
+  # 5. Playbook 1: Public S3 Exposure Auto-Remediation Lambda & Rule
+  # ---------------------------------------------------------------------------
+  RemediatePublicS3Lambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "ir-remediate-public-s3-${EnvironmentName}"
+      Runtime: python3.11
+      Handler: index.lambda_handler
+      Role: !GetAtt S3RemediationLambdaRole.Arn
+      Timeout: 60
+      Environment:
+        Variables:
+          SNS_TOPIC_ARN: !Ref SecurityAlertsTopic
+      Code:
+        ZipFile: |
+          import json
+          import os
+          import boto3
+
+          def lambda_handler(event, context):
+              detail = event.get("detail", {})
+              bucket = detail.get("requestParameters", {}).get("bucketName")
+              if not bucket:
+                  return {"status": "skipped", "reason": "No bucketName in event"}
+              s3 = boto3.client("s3")
+              s3.put_public_access_block(
+                  Bucket=bucket,
+                  PublicAccessBlockConfiguration={
+                      "BlockPublicAcls": True,
+                      "IgnorePublicAcls": True,
+                      "BlockPublicPolicy": True,
+                      "RestrictPublicBuckets": True,
+                  },
+              )
+              s3.put_bucket_acl(Bucket=bucket, ACL="private")
+              sns = boto3.client("sns")
+              sns.publish(
+                  TopicArn=os.environ["SNS_TOPIC_ARN"],
+                  Subject=f"[AUTO-REMEDIATED] Public S3 Exposure Blocked: {bucket}",
+                  Message=json.dumps({"bucket": bucket, "action": "applied_bpa_and_private_acl"}, indent=2),
+              )
+              return {"status": "remediated", "bucket": bucket}
+
+  PublicS3EventRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "ir-remediate-s3-rule-${EnvironmentName}"
+      Description: Auto-remediate public S3 ACL, Policy, or Public Access Block changes
+      State: ENABLED
+      EventPattern:
+        source:
+          - aws.s3
+        detail-type:
+          - AWS API Call via CloudTrail
+        detail:
+          eventName:
+            - PutBucketAcl
+            - PutBucketPolicy
+            - DeleteBucketPublicAccessBlock
+            - PutBucketPublicAccessBlock
+      Targets:
+        - Arn: !GetAtt RemediatePublicS3Lambda.Arn
+          Id: RemediateS3Target
+
+  PublicS3InvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref RemediatePublicS3Lambda
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt PublicS3EventRule.Arn
+
+  # ---------------------------------------------------------------------------
+  # 6. Playbook 2: Permissive Security Group Auto-Remediation Lambda & Rule
+  # ---------------------------------------------------------------------------
+  RemediatePermissiveSGLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "ir-remediate-permissive-sg-${EnvironmentName}"
+      Runtime: python3.11
+      Handler: index.lambda_handler
+      Role: !GetAtt SGRemediationLambdaRole.Arn
+      Timeout: 60
+      Environment:
+        Variables:
+          SNS_TOPIC_ARN: !Ref SecurityAlertsTopic
+          ALLOWED_PUBLIC_PORTS: !Ref AllowedPublicPorts
+      Code:
+        ZipFile: |
+          import json
+          import os
+          import boto3
+
+          def lambda_handler(event, context):
+              detail = event.get("detail", {})
+              sg_id = detail.get("requestParameters", {}).get("groupId")
+              if not sg_id:
+                  return {"status": "skipped", "reason": "No groupId in event"}
+              ec2 = boto3.client("ec2")
+              resp = ec2.describe_security_groups(GroupIds=[sg_id])
+              allowed_ports = {int(p) for p in os.environ.get("ALLOWED_PUBLIC_PORTS", "80,443").split(",") if p.strip()}
+              revoked = []
+              for perm in resp["SecurityGroups"][0].get("IpPermissions", []):
+                  from_p = perm.get("FromPort")
+                  to_p = perm.get("ToPort")
+                  is_allowed = (from_p == to_p and from_p in allowed_ports)
+                  bad_v4 = [r for r in perm.get("IpRanges", []) if r.get("CidrIp") == "0.0.0.0/0"]
+                  bad_v6 = [r for r in perm.get("Ipv6Ranges", []) if r.get("CidrIpv6") == "::/0"]
+                  if (bad_v4 or bad_v6) and not is_allowed:
+                      rule = {"IpProtocol": perm["IpProtocol"]}
+                      if from_p is not None:
+                          rule["FromPort"] = from_p
+                      if to_p is not None:
+                          rule["ToPort"] = to_p
+                      if bad_v4:
+                          rule["IpRanges"] = bad_v4
+                      if bad_v6:
+                          rule["Ipv6Ranges"] = bad_v6
+                      ec2.revoke_security_group_ingress(GroupId=sg_id, IpPermissions=[rule])
+                      revoked.append(rule)
+              if revoked:
+                  boto3.client("sns").publish(
+                      TopicArn=os.environ["SNS_TOPIC_ARN"],
+                      Subject=f"[AUTO-REMEDIATED] Revoked Permissive SG Rules on {sg_id}",
+                      Message=json.dumps({"security_group_id": sg_id, "revoked_rules": revoked}, indent=2),
+                  )
+              return {"status": "remediated" if revoked else "compliant", "security_group_id": sg_id, "revoked": revoked}
+
+  PermissiveSGEventRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "ir-remediate-sg-rule-${EnvironmentName}"
+      Description: Auto-remediate overly permissive 0.0.0.0/0 or ::/0 ingress rules
+      State: ENABLED
+      EventPattern:
+        source:
+          - aws.ec2
+        detail-type:
+          - AWS API Call via CloudTrail
+        detail:
+          eventName:
+            - AuthorizeSecurityGroupIngress
+      Targets:
+        - Arn: !GetAtt RemediatePermissiveSGLambda.Arn
+          Id: RemediateSGTarget
+
+  PermissiveSGInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref RemediatePermissiveSGLambda
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt PermissiveSGEventRule.Arn
+
+Outputs:
+  MonitoredBucketName:
+    Description: Lab S3 bucket monitored for public exposure
+    Value: !Ref MonitoredDataBucket
+
+  AppSecurityGroupId:
+    Description: Monitored application Security Group ID
+    Value: !Ref AppSecurityGroup
+
+  SecurityAlertsTopicArn:
+    Description: SNS topic ARN for security incident notifications
+    Value: !Ref SecurityAlertsTopic
+
+  SecurityAuditTrailName:
+    Description: CloudTrail trail name capturing management API events
+    Value: !Ref SecurityAuditTrail
+
+  AlertLambdaArn:
+    Description: ARN of the suspicious API alerting Lambda function
+    Value: !GetAtt SuspiciousApiAlertLambda.Arn
+
+  RemediatePublicS3LambdaArn:
+    Description: ARN of the S3 public exposure auto-remediation Lambda
+    Value: !GetAtt RemediatePublicS3Lambda.Arn
+
+  RemediatePermissiveSGLambdaArn:
+    Description: ARN of the Security Group auto-remediation Lambda
+    Value: !GetAtt RemediatePermissiveSGLambda.Arn
