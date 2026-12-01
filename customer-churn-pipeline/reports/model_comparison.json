@@ -1,0 +1,200 @@
+{
+  "best_model": "XGBoost",
+  "selection_criterion": "Maximum expected net business retention value on test set (with CV-tuned probability threshold)",
+  "business_assumptions": {
+    "expected_gross_saved_ltv": 200.0,
+    "intervention_cost": 55.0,
+    "tp_net_value": 145.0,
+    "fp_net_value": -55.0,
+    "breakeven_probability": 0.275
+  },
+  "models": [
+    {
+      "threshold": 0.27,
+      "roc_auc": 0.8428,
+      "pr_auc": 0.6383,
+      "precision": 0.5069,
+      "recall": 0.7807,
+      "f1_score": 0.6147,
+      "accuracy": 0.7402,
+      "brier_score": 0.1374,
+      "tn": 751,
+      "fp": 284,
+      "fn": 82,
+      "tp": 292,
+      "flagged_customers": 576,
+      "flagged_rate": 0.4088005677785664,
+      "campaign_spend": 31680.0,
+      "gross_saved_ltv": 58400.0,
+      "net_business_value": 26720.0,
+      "net_value_per_customer": 18.96,
+      "treat_all_net_value": -2695.0,
+      "roi_pct": 84.34,
+      "model_name": "LogisticRegression",
+      "cv_roc_auc": 0.8458,
+      "oof_net_business_value": 112500.0,
+      "best_params": {
+        "C": 0.5,
+        "class_weight": null
+      }
+    },
+    {
+      "threshold": 0.5,
+      "roc_auc": 0.8415,
+      "pr_auc": 0.6475,
+      "precision": 0.5212,
+      "recall": 0.7888,
+      "f1_score": 0.6277,
+      "accuracy": 0.7516,
+      "brier_score": 0.163,
+      "tn": 764,
+      "fp": 271,
+      "fn": 79,
+      "tp": 295,
+      "flagged_customers": 566,
+      "flagged_rate": 0.40170333569907735,
+      "campaign_spend": 31130.0,
+      "gross_saved_ltv": 59000.0,
+      "net_business_value": 27870.0,
+      "net_value_per_customer": 19.78,
+      "treat_all_net_value": -2695.0,
+      "roi_pct": 89.53,
+      "model_name": "RandomForest",
+      "cv_roc_auc": 0.8474,
+      "oof_net_business_value": 112950.0,
+      "best_params": {
+        "n_estimators": 250,
+        "min_samples_split": 10,
+        "min_samples_leaf": 3,
+        "max_depth": 6,
+        "class_weight": "balanced"
+      }
+    },
+    {
+      "threshold": 0.28,
+      "roc_auc": 0.8453,
+      "pr_auc": 0.6602,
+      "precision": 0.5205,
+      "recall": 0.7807,
+      "f1_score": 0.6246,
+      "accuracy": 0.7509,
+      "brier_score": 0.1358,
+      "tn": 766,
+      "fp": 269,
+      "fn": 82,
+      "tp": 292,
+      "flagged_customers": 561,
+      "flagged_rate": 0.39815471965933286,
+      "campaign_spend": 30855.0,
+      "gross_saved_ltv": 58400.0,
+      "net_business_value": 27545.0,
+      "net_value_per_customer": 19.55,
+      "treat_all_net_value": -2695.0,
+      "roi_pct": 89.27,
+      "model_name": "GradientBoosting",
+      "cv_roc_auc": 0.849,
+      "oof_net_business_value": 114405.0,
+      "best_params": {
+        "subsample": 0.8,
+        "n_estimators": 150,
+        "max_depth": 2,
+        "learning_rate": 0.05
+      }
+    },
+    {
+      "threshold": 0.545,
+      "roc_auc": 0.8481,
+      "pr_auc": 0.6672,
+      "precision": 0.5331,
+      "recall": 0.7754,
+      "f1_score": 0.6318,
+      "accuracy": 0.7601,
+      "brier_score": 0.1623,
+      "tn": 781,
+      "fp": 254,
+      "fn": 84,
+      "tp": 290,
+      "flagged_customers": 544,
+      "flagged_rate": 0.3860894251242016,
+      "campaign_spend": 29920.0,
+      "gross_saved_ltv": 58000.0,
+      "net_business_value": 28080.0,
+      "net_value_per_customer": 19.93,
+      "treat_all_net_value": -2695.0,
+      "roi_pct": 93.85,
+      "model_name": "XGBoost",
+      "cv_roc_auc": 0.8489,
+      "oof_net_business_value": 114250.0,
+      "best_params": {
+        "subsample": 0.8,
+        "scale_pos_weight": 2.77,
+        "n_estimators": 200,
+        "max_depth": 3,
+        "learning_rate": 0.03,
+        "colsample_bytree": 0.7
+      }
+    }
+  ],
+  "top_features": [
+    {
+      "feature": "Contract_Month-to-month",
+      "importance": 0.226971
+    },
+    {
+      "feature": "OnlineSecurity_No",
+      "importance": 0.097065
+    },
+    {
+      "feature": "is_month_to_month_echeck",
+      "importance": 0.079786
+    },
+    {
+      "feature": "TechSupport_No",
+      "importance": 0.061425
+    },
+    {
+      "feature": "Contract_Two year",
+      "importance": 0.055114
+    },
+    {
+      "feature": "InternetService_Fiber optic",
+      "importance": 0.045926
+    },
+    {
+      "feature": "Contract_One year",
+      "importance": 0.040378
+    },
+    {
+      "feature": "tenure_group_0-12m",
+      "importance": 0.03239
+    },
+    {
+      "feature": "InternetService_DSL",
+      "importance": 0.026914
+    },
+    {
+      "feature": "InternetService_No",
+      "importance": 0.024282
+    },
+    {
+      "feature": "OnlineSecurity_No internet service",
+      "importance": 0.01955
+    },
+    {
+      "feature": "StreamingMovies_Yes",
+      "importance": 0.018952
+    },
+    {
+      "feature": "tenure_group_49-72m",
+      "importance": 0.01747
+    },
+    {
+      "feature": "tenure",
+      "importance": 0.016417
+    },
+    {
+      "feature": "TotalCharges",
+      "importance": 0.013355
+    }
+  ]
+}
